@@ -4,11 +4,11 @@ import pandas as pd
 
 
 OFFENSE_MAPPING = {
-    "shotgun": ("S", 2),
-    "pistol": ("P", 2),
-    "i_formation": ("U", 3),
-    "singleback": ("U", 2),
-    "empty": ("S", 1)
+    "shotgun": ("S", 1),
+    "pistol": ("P", 1),
+    "i_formation": ("U", 2),
+    "singleback": ("U", 1),
+    "empty": ("S", 0)
 }
 
 DEFENSE_MAPPING = {
