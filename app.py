@@ -1,4 +1,6 @@
 
+from io import BytesIO
+
 import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -13,6 +15,11 @@ from src.predict import (
 from src.dataset import OFFENSE_CLASSES
 
 from src.recommend_play import DEFENSE_MAPPING
+
+from src.recommend_play_type import (
+    load_play_type_models,
+    recommend_play_type
+)
 
 from src.recommend_advanced_play import (
     DEFENSIVE_PERSONNEL,
@@ -30,7 +37,9 @@ from src.play_designer import (
 from src.play_diagrams import draw_play
 
 
-# Page configuration
+# --------------------------------------------------
+# PAGE CONFIGURATION
+# --------------------------------------------------
 
 st.set_page_config(
     page_title="Football Play Advisor",
@@ -69,27 +78,40 @@ RANKING_OPTIONS = {
 }
 
 
-# Load models and data
+CONCEPT_NAMES = {
+    "success_probability": "High Success Probability",
+    "expected_yards": "Maximum Expected Yards",
+    "expected_epa": "Maximum Expected EPA"
+}
+
+
+# --------------------------------------------------
+# LOAD MODELS AND DATA
+# --------------------------------------------------
 
 @st.cache_resource
 def get_formation_model():
-
     return load_formation_model()
 
 
 @st.cache_resource
 def get_advanced_models():
-
     return load_advanced_models()
+
+
+@st.cache_resource
+def get_play_type_models():
+    return load_play_type_models()
 
 
 @st.cache_data
 def get_history():
-
     return load_advanced_history()
 
 
-# Formatting functions
+# --------------------------------------------------
+# FORMATTING FUNCTIONS
+# --------------------------------------------------
 
 def format_field_position(yardline):
 
@@ -112,6 +134,17 @@ def format_down(down):
     }[down]
 
 
+def format_prediction(result, rank_by):
+
+    if rank_by == "success_probability":
+        return f"{result[rank_by]:.2%}"
+
+    if rank_by == "expected_epa":
+        return f"{result[rank_by]:+.3f}"
+
+    return f"{result[rank_by]:.2f}"
+
+
 def display_support(prediction):
 
     st.write(
@@ -127,7 +160,7 @@ def display_support(prediction):
     if prediction["sample_size"] < 10:
 
         st.caption(
-            "Limited exact scenario support."
+            "Limited close scenario support."
         )
 
     if prediction["comparable_count"] < 20:
@@ -137,7 +170,29 @@ def display_support(prediction):
         )
 
 
-# Display model recommendations
+def display_metrics(result):
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Success Probability",
+        f"{result['success_probability']:.2%}"
+    )
+
+    col2.metric(
+        "Expected Yards",
+        f"{result['expected_yards']:.2f}"
+    )
+
+    col3.metric(
+        "Expected EPA",
+        f"{result['expected_epa']:+.3f}"
+    )
+
+
+# --------------------------------------------------
+# DISPLAY RECOMMENDATIONS
+# --------------------------------------------------
 
 def display_recommendations(
     results,
@@ -161,22 +216,7 @@ def display_recommendations(
 
     st.markdown(f"### {best['name']}")
 
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Success Probability",
-        f"{best['success_probability']:.1%}"
-    )
-
-    col2.metric(
-        "Expected Yards",
-        f"{best['expected_yards']:.2f}"
-    )
-
-    col3.metric(
-        "Expected EPA",
-        f"{best['expected_epa']:+.3f}"
-    )
+    display_metrics(best)
 
     if best["sample_size"] < 10:
 
@@ -227,10 +267,8 @@ def display_recommendations(
         "expected_epa": "Expected EPA"
     }
 
-    chart_column = chart_columns[rank_by]
-
     st.bar_chart(
-        df.set_index("Play")[chart_column],
+        df.set_index("Play")[chart_columns[rank_by]],
         horizontal=True
     )
 
@@ -264,7 +302,9 @@ def display_recommendations(
             st.divider()
 
 
-# Display featured receiver route
+# --------------------------------------------------
+# DISPLAY FEATURED ROUTES
+# --------------------------------------------------
 
 def display_featured_route(featured):
 
@@ -298,7 +338,9 @@ def display_featured_route(featured):
     display_support(prediction)
 
 
-# Display all player assignments
+# --------------------------------------------------
+# DISPLAY PLAYER ASSIGNMENTS
+# --------------------------------------------------
 
 def display_assignments(concept):
 
@@ -401,22 +443,67 @@ def display_assignments(concept):
         )
 
 
-# Page heading
+# --------------------------------------------------
+# AUTOMATIC CONCEPT SELECTION
+# --------------------------------------------------
+
+def select_recommended_concept(
+    concepts,
+    play_type,
+    rank_by
+):
+
+    if play_type == "run":
+
+        run_concepts = [
+            concept for concept in concepts
+            if concept["type"] == "run"
+        ]
+
+        if run_concepts:
+
+            return max(
+                run_concepts,
+                key=lambda concept: (
+                    concept["prediction"][rank_by]
+                )
+            )
+
+    elif play_type == "pass":
+
+        desired_name = CONCEPT_NAMES[rank_by]
+
+        for concept in concepts:
+
+            if (
+                concept["type"] == "pass"
+                and concept["name"] == desired_name
+            ):
+
+                return concept
+
+    return None
+
+
+# --------------------------------------------------
+# PAGE HEADING
+# --------------------------------------------------
 
 st.title("🏈 Football Play Advisor")
 
 st.write(
-    "Analyze football formations and generate "
-    "offensive play concepts using machine learning "
-    "and historical NFL data."
+    "Analyze football formations, recommend "
+    "running or passing plays, and automatically "
+    "generate visual offensive play concepts "
+    "using historical NFL data and machine learning."
 )
 
-
-# Load models
 
 try:
 
     models = get_advanced_models()
+
+    play_type_models = get_play_type_models()
 
     history = get_history()
 
@@ -470,26 +557,6 @@ if input_method == "Upload Formation Image":
             uploaded_file
         ).convert("RGB")
 
-    except Exception as error:
-
-        st.error(
-            f"Unable to open image: {error}"
-        )
-
-        st.stop()
-
-    image_col, prediction_col = st.columns(2)
-
-    with image_col:
-
-        st.image(
-            image,
-            caption="Uploaded Formation",
-            width=350
-        )
-
-    try:
-
         formation_model = get_formation_model()
 
         prediction = predict_formation(
@@ -508,6 +575,16 @@ if input_method == "Upload Formation Image":
     default_offense = prediction["offense"]
 
     default_defense = prediction["defense"]
+
+    image_col, prediction_col = st.columns(2)
+
+    with image_col:
+
+        st.image(
+            image,
+            caption="Uploaded Formation",
+            width=350
+        )
 
     with prediction_col:
 
@@ -573,20 +650,11 @@ dl, lb, db = DEFENSIVE_PERSONNEL[defense]
 
 col1, col2, col3 = st.columns(3)
 
-col1.metric(
-    "Defensive Linemen",
-    dl
-)
+col1.metric("Defensive Linemen", dl)
 
-col2.metric(
-    "Linebackers",
-    lb
-)
+col2.metric("Linebackers", lb)
 
-col3.metric(
-    "Defensive Backs",
-    db
-)
+col3.metric("Defensive Backs", db)
 
 
 # --------------------------------------------------
@@ -635,9 +703,10 @@ with defense_col3:
     )
 
 st.caption(
-    "Blitzes and coverage affect passing "
-    "predictions only. Defensive movements "
-    "shown in diagrams are illustrative."
+    "Defensive personnel and box count affect "
+    "run-versus-pass predictions. Anticipated "
+    "blitzes and coverage affect specific "
+    "passing route predictions."
 )
 
 
@@ -708,7 +777,8 @@ with settings_col1:
 
     ranking = st.selectbox(
         "Rank Plays By",
-        list(RANKING_OPTIONS.keys())
+        list(RANKING_OPTIONS.keys()),
+        index=0
     )
 
 with settings_col2:
@@ -721,12 +791,33 @@ with settings_col2:
 
 rank_by = RANKING_OPTIONS[ranking]
 
+if rank_by == "expected_epa":
 
-# Generate model predictions
+    st.caption(
+        "The EPA regression model has low predictive "
+        "power. Success probability is recommended "
+        "as the default ranking method."
+    )
 
-with st.spinner("Analyzing play options..."):
+
+# --------------------------------------------------
+# GENERATE PREDICTIONS
+# --------------------------------------------------
+
+with st.spinner("Analyzing football situation..."):
 
     try:
+
+        play_type_results = recommend_play_type(
+            offense=offense,
+            defense=defense,
+            down=down,
+            yards_to_go=yards_to_go,
+            yardline_100=yardline_100,
+            models=play_type_models,
+            box_count=box_count,
+            rank_by=rank_by
+        )
 
         results = recommend_advanced_plays(
             offense=offense,
@@ -743,6 +834,14 @@ with st.spinner("Analyzing play options..."):
             rank_by=rank_by
         )
 
+        concepts = generate_play_concepts(
+            offense=offense,
+            defense=defense,
+            results=results,
+            blitzers=blitzers,
+            coverage=coverage
+        )
+
     except Exception as error:
 
         st.error(
@@ -753,37 +852,209 @@ with st.spinner("Analyzing play options..."):
         st.stop()
 
 
+if not play_type_results:
+
+    st.error("No eligible play types were found.")
+
+    st.stop()
+
+
+recommended_type = play_type_results[0]
+
+recommended_concept = select_recommended_concept(
+    concepts,
+    recommended_type["play"],
+    rank_by
+)
+
+
 # --------------------------------------------------
-# SECTION 5: GENERATED PLAY DIAGRAMS
+# SECTION 5: RUN VS PASS RECOMMENDATION
 # --------------------------------------------------
 
 st.divider()
 
-st.header("5. Generated Play Diagrams")
+st.header("5. Overall Play Recommendation")
 
-st.write(
-    "Explore complete offensive play concepts "
-    "generated using historical machine learning "
-    "predictions and rule-based player assignments."
+st.subheader(
+    f"Recommended Play Type: "
+    f"{recommended_type['name']}"
 )
 
-try:
+st.write(
+    f"Ranking Method: **{ranking}**"
+)
 
-    concepts = generate_play_concepts(
-        offense=offense,
-        defense=defense,
-        results=results,
-        blitzers=blitzers,
-        coverage=coverage
+if len(play_type_results) == 2:
+
+    difference = (
+        play_type_results[0][rank_by]
+        - play_type_results[1][rank_by]
     )
 
-except Exception as error:
+    if rank_by == "success_probability":
 
-    st.error(
-        f"Unable to generate play concepts: {error}"
+        st.write(
+            f"The recommended play type has a "
+            f"{difference * 100:.2f} percentage "
+            f"point advantage in predicted success."
+        )
+
+        if difference < 0.03:
+
+            st.warning(
+                "The predicted success probabilities "
+                "are close. Neither play type has a "
+                "clear estimated advantage."
+            )
+
+    elif rank_by == "expected_yards":
+
+        st.write(
+            f"The recommended play type has a "
+            f"{difference:.2f} yard advantage "
+            f"in expected yards."
+        )
+
+    else:
+
+        st.write(
+            f"The recommended play type has a "
+            f"{difference:.3f} advantage "
+            f"in expected EPA."
+        )
+
+else:
+
+    st.info(
+        "Only passing plays are supported "
+        "for the selected empty formation."
     )
 
-    concepts = []
+
+comparison_columns = st.columns(
+    len(play_type_results)
+)
+
+for column, result in zip(
+    comparison_columns,
+    play_type_results
+):
+
+    with column:
+
+        with st.container(border=True):
+
+            if result["play"] == recommended_type["play"]:
+
+                st.markdown(
+                    f"### {result['name']} — Recommended"
+                )
+
+            else:
+
+                st.markdown(
+                    f"### {result['name']}"
+                )
+
+            st.metric(
+                "Success Probability",
+                f"{result['success_probability']:.2%}"
+            )
+
+            st.progress(
+                result["success_probability"]
+            )
+
+            st.metric(
+                "Expected Yards",
+                f"{result['expected_yards']:.2f}"
+            )
+
+            st.metric(
+                "Expected EPA",
+                f"{result['expected_epa']:+.3f}"
+            )
+
+
+comparison_table = pd.DataFrame([
+    {
+        "Play Type": result["name"],
+        "Success Probability": result[
+            "success_probability"
+        ],
+        "Expected Yards": result["expected_yards"],
+        "Expected EPA": result["expected_epa"]
+    }
+    for result in play_type_results
+])
+
+st.dataframe(
+    comparison_table,
+    hide_index=True,
+    use_container_width=True,
+    column_config={
+        "Success Probability": (
+            st.column_config.NumberColumn(
+                format="percent"
+            )
+        ),
+        "Expected Yards": (
+            st.column_config.NumberColumn(
+                format="%.2f"
+            )
+        ),
+        "Expected EPA": (
+            st.column_config.NumberColumn(
+                format="%.3f"
+            )
+        )
+    }
+)
+
+st.caption(
+    "Run-versus-pass predictions use a shared "
+    "historical dataset that includes sacks and "
+    "quarterback scrambles as passing attempts."
+)
+
+
+# --------------------------------------------------
+# SECTION 6: GENERATED PLAY DIAGRAMS
+# --------------------------------------------------
+
+st.divider()
+
+st.header("6. Generated Play Diagrams")
+
+
+if recommended_concept is not None:
+
+    st.success(
+        f"Recommended Concept: "
+        f"{recommended_concept['name']}"
+    )
+
+    if recommended_concept["type"] == "pass":
+
+        featured_names = [
+            ROUTE_NAMES[featured["route"]]
+            for featured in recommended_concept[
+                "featured_routes"
+            ]
+        ]
+
+        st.write(
+            "**Featured Routes:** "
+            + " and ".join(featured_names)
+        )
+
+    else:
+
+        st.write(
+            f"**Ball Carrier:** "
+            f"{recommended_concept['ball_carrier']}"
+        )
 
 
 if concepts:
@@ -793,16 +1064,61 @@ if concepts:
         for concept in concepts
     ]
 
-    selected_name = st.selectbox(
-        "Select a Play Concept",
-        concept_names
+    recommended_name = (
+        recommended_concept["name"]
+        if recommended_concept is not None
+        else None
     )
 
-    selected_concept = next(
-        concept
-        for concept in concepts
-        if concept["name"] == selected_name
+    # Automatic mode always follows the current
+    # recommendation when game conditions change.
+
+    diagram_mode = st.radio(
+        "Play Selection",
+        [
+            "Automatically Recommended Play",
+            "Explore Alternative Plays"
+        ],
+        horizontal=True
     )
+
+    if (
+        diagram_mode == "Automatically Recommended Play"
+        and recommended_concept is not None
+    ):
+
+        selected_concept = recommended_concept
+
+    else:
+
+        default_index = (
+            concept_names.index(recommended_name)
+            if recommended_name in concept_names
+            else 0
+        )
+
+        selected_name = st.selectbox(
+            "Select a Play Concept",
+            concept_names,
+            index=default_index,
+            format_func=lambda name: (
+                f"{name} (Recommended)"
+                if name == recommended_name
+                else name
+            ),
+            key=(
+                f"concept_{offense}_{defense}_"
+                f"{down}_{yards_to_go}_{yardline_100}_"
+                f"{box_count}_{blitzers}_{coverage}_"
+                f"{rank_by}_{include_play_action}"
+            )
+        )
+
+        selected_concept = next(
+            concept
+            for concept in concepts
+            if concept["name"] == selected_name
+        )
 
     if selected_concept.get("play_action", False):
 
@@ -856,10 +1172,6 @@ if concepts:
                 use_container_width=True
             )
 
-            # Allow the user to save the diagram.
-
-            from io import BytesIO
-
             image_buffer = BytesIO()
 
             fig.savefig(
@@ -912,9 +1224,9 @@ if concepts:
                 st.divider()
 
             st.caption(
-                "These probabilities describe individual "
-                "targeted receiver routes rather than "
-                "the entire play concept."
+                "These probabilities describe "
+                "individual targeted receiver routes "
+                "rather than the entire play concept."
             )
 
         else:
@@ -971,12 +1283,12 @@ else:
 
 
 # --------------------------------------------------
-# SECTION 6: DETAILED RECOMMENDATIONS
+# SECTION 7: DETAILED RECOMMENDATIONS
 # --------------------------------------------------
 
 st.divider()
 
-st.header("6. Detailed Play Recommendations")
+st.header("7. Detailed Play Recommendations")
 
 st.write(
     "Compare individual running plays and "
@@ -1007,12 +1319,13 @@ with pass_tab:
 
 
 # --------------------------------------------------
-# SECTION 7: MODEL INFORMATION
+# SECTION 8: MODEL INFORMATION
 # --------------------------------------------------
 
 st.divider()
 
-st.header("7. Model Information")
+st.header("8. Model Information")
+
 
 with st.expander("About the Machine Learning Models"):
 
@@ -1023,36 +1336,55 @@ with st.expander("About the Machine Learning Models"):
     offensive and defensive formations from
     synthetic football formation diagrams.
 
-    The model uses separate classification
-    heads for offensive and defensive formations.
+    The model uses separate classification heads
+    for offensive and defensive formations.
 
-    ### Historical Play Prediction
+    ### Run-versus-Pass Prediction
 
-    Six random forest models predict:
+    Three random forest models compare running
+    and passing plays using the same historical
+    dataset.
 
-    - Probability of positive expected points added.
+    These models predict:
+
+    - Probability of positive EPA.
     - Expected yards gained.
-    - Expected points added (EPA).
+    - Expected points added.
 
-    Separate models are trained for running plays
-    and passing routes.
+    The dataset contains 99,183 historical plays,
+    including sacks and quarterback scrambles.
 
-    The models were trained using historical NFL
-    data from the 2022 and 2023 seasons and tested
-    using the 2024 season.
+    ### Advanced Play Prediction
+
+    Six additional random forest models evaluate
+    specific running plays and targeted passing
+    routes.
+
+    Passing models incorporate anticipated
+    blitz counts and defensive coverage.
 
     ### Automated Play Design
 
-    The play designer uses the model predictions
-    to select primary and secondary receiver routes.
+    The play designer uses the recommended play
+    type to generate a complete offensive concept.
 
-    Additional receiver routes, blocking assignments
-    and defensive movements are generated using
-    rule-based football logic.
+    Running concepts include a ball carrier and
+    blocking assignments.
 
-    Matplotlib is used to visualize the resulting
-    play concepts.
+    Passing concepts include primary and secondary
+    receiver routes, supporting routes and
+    pass protection.
+
+    Defensive movements are generated using
+    rule-based assignments.
+
+    All historical prediction models were trained
+    using the 2022 and 2023 NFL seasons and tested
+    using the 2024 season.
     """)
+
+
+with st.expander("Model Evaluation Results"):
 
     metrics = pd.DataFrame({
         "Metric": [
@@ -1068,6 +1400,20 @@ with st.expander("About the Machine Learning Models"):
             "EPA MAE",
             "EPA RMSE",
             "EPA R-Squared"
+        ],
+        "Run vs Pass": [
+            "65,972",
+            "33,211",
+            "54.88%",
+            "57.81%",
+            "0.6050",
+            "0.2389",
+            "5.64",
+            "8.52",
+            "0.0331",
+            "0.7763",
+            "1.1339",
+            "-0.0021"
         ],
         "Running": [
             "24,529",
@@ -1105,21 +1451,45 @@ with st.expander("About the Machine Learning Models"):
         use_container_width=True
     )
 
+    st.caption(
+        "The three model groups use different "
+        "evaluation datasets. Their accuracy values "
+        "are not directly comparable."
+    )
+
+    st.markdown("""
+    ### Formation Classification
+
+    - Offensive formation test accuracy: 100%.
+    - Defensive formation test accuracy: 100%.
+
+    These results were obtained using held-out
+    synthetic diagrams generated from the same
+    formation templates.
+    """)
+
 
 with st.expander("Understanding the Predictions"):
 
     st.markdown("""
+    **Recommended Play Type**
+
+    The run-versus-pass models compare both
+    eligible play types using the selected
+    ranking method.
+
     **Success Probability**
 
-    The estimated probability that a play produces
-    positive expected points added (EPA). This is
-    not necessarily the probability of gaining a
-    first down or completing a pass.
+    The estimated probability that a play
+    produces positive expected points added.
+
+    This is not necessarily the probability
+    of completing a pass or gaining a first down.
 
     **Expected Yards**
 
-    The estimated average number of yards gained
-    for the selected play and situation.
+    The estimated average number of yards
+    gained for the selected play and situation.
 
     **Expected EPA**
 
@@ -1138,14 +1508,14 @@ with st.expander("Understanding the Predictions"):
     offensive backfield, play category, down,
     box count and yards to go.
 
-    Comparable play counts do not require matching
-    blitzes, coverage or field position.
+    Comparable play counts do not require
+    matching blitzes, coverage or field position.
 
     **Primary and Secondary Routes**
 
-    The two highest-ranked distinct receiver routes
-    for the selected play concept and play-action
-    setting.
+    The two highest-ranked distinct receiver
+    routes for the selected play concept and
+    play-action setting.
 
     **Supporting Routes**
 
@@ -1168,6 +1538,9 @@ with st.expander("Model Limitations"):
     - Formation recognition was trained on
       synthetic diagrams.
 
+    - Synthetic test accuracy does not demonstrate
+      reliable recognition of real football images.
+
     - Defensive personnel counts do not always
       represent actual defensive alignment.
 
@@ -1178,20 +1551,26 @@ with st.expander("Model Limitations"):
     - Blitzes and coverage must be anticipated
       by the user.
 
+    - Blitzes and coverage affect specific passing
+      route predictions but not the initial
+      run-versus-pass decision.
+
     - Passing routes describe recorded targeted
       receiver routes rather than complete
       offensive play concepts.
 
-    - Passing data excludes many sacks and
-      plays without recorded receiver routes.
+    - The advanced passing route dataset excludes
+      many sacks and plays without recorded routes.
 
-    - Running and passing predictions should
-      not be directly compared because their
-      datasets use different filtering criteria.
+    - The initial run-versus-pass model includes
+      sacks and quarterback scrambles.
 
     - Individual play outcomes are difficult
       to predict and regression R-squared
       values are low.
+
+    - The run-versus-pass EPA model has negative
+      test-set R-squared.
 
     - Historical support counts are not
       statistical confidence intervals.
@@ -1200,8 +1579,7 @@ with st.expander("Model Limitations"):
       evaluated as complete offensive plays.
 
     - Route spacing and blocking assignments
-      are simplified and may not represent
-      optimal football strategy.
+      are simplified.
 
     - Defensive blitz paths and coverage
       movements are illustrative.
