@@ -92,97 +92,72 @@ ROUTE_PATHS = {
 }
 
 
-def draw_field(ax, yards_to_go):
+def draw_field(ax, yards_to_go, yardline_100=60):
+    top, bottom = -20, 205
+    units_per_yard = 4
+    opponent_goal = LOS - yardline_100 * units_per_yard
+    own_goal = opponent_goal + 100 * units_per_yard
 
     ax.set_facecolor(FIELD_COLOR)
-
     ax.set_xlim(-25, 249)
-    ax.set_ylim(205, -20)
-
+    ax.set_ylim(bottom, top)
     ax.set_aspect("equal")
-
     ax.set_xticks([])
     ax.set_yticks([])
 
     for spine in ax.spines.values():
         spine.set_visible(False)
 
-    # Yard lines
+    for yards in range(101):
+        y = opponent_goal + yards * units_per_yard
+        if not top < y < bottom:
+            continue
 
-    for y in range(-8, 205, 20):
+        if yards % 5 == 0:
+            ax.hlines(y, -20, 244, color="white", alpha=0.24, linewidth=0.8)
 
-        ax.plot(
-            [-20, 244],
-            [y, y],
-            color="white",
-            alpha=0.20,
-            linewidth=0.8
-        )
+        if 0 < yards < 100:
+            for x in (92, 132):
+                ax.hlines(y, x - 2, x + 2, color="white", alpha=0.30, linewidth=0.7)
 
-    # Sidelines
+        if yards % 10 == 0 and 0 < yards < 100:
+            label = str(min(yards, 100 - yards))
+            for x in (-14, 238):
+                ax.text(x, y + 1, label, ha="center", va="top",
+                        color="white", alpha=0.85, fontsize=6)
 
-    for x in [-20, 244]:
-
-        ax.plot(
-            [x, x],
-            [-20, 205],
-            color="white",
-            linewidth=2
-        )
-
-    # Hash marks
-
-    for y in range(-15, 205, 4):
-
-        for x in [92, 132]:
-
-            ax.plot(
-                [x - 2, x + 2],
-                [y, y],
-                color="white",
-                alpha=0.30,
-                linewidth=0.7
-            )
-
-    # Line of scrimmage
-
-    ax.axhline(
-        LOS,
-        color="#60a5fa",
-        linestyle="--",
-        linewidth=1.5,
-        alpha=0.9
+    end_zone_depth = 10 * units_per_yard
+    end_zones = (
+        (opponent_goal - end_zone_depth, opponent_goal, opponent_goal, "OPPONENT END ZONE"),
+        (own_goal, own_goal + end_zone_depth, own_goal, "OWN END ZONE")
     )
+    for start, end, goal, label in end_zones:
+        visible_start, visible_end = max(start, top), min(end, bottom)
+        if visible_start < visible_end:
+            ax.fill_betweenx([visible_start, visible_end], -20, 244,
+                             color="#153e30", zorder=0)
+            ax.text(CENTER, (visible_start + visible_end) / 2, label,
+                    color="white", alpha=0.85, fontsize=8, ha="center", va="center")
+        if top <= goal <= bottom:
+            ax.hlines(goal, -20, 244, color="white", linewidth=1.8)
 
-    ax.text(
-        -17,
-        LOS + 5,
-        "LOS",
-        color="#93c5fd",
-        fontsize=7
-    )
+    ax.vlines([-20, 244], top, bottom, color="white", linewidth=2)
 
-    # Illustrative first down marker
+    ax.axhline(LOS, color="#60a5fa", linestyle="--", linewidth=1.5)
+    ax.text(-17, LOS + 7, "LOS", color="#93c5fd", fontsize=7)
 
-    first_down = LOS - yards_to_go * 4
+    target = LOS - yards_to_go * units_per_yard
+    goal_to_go = yards_to_go == yardline_100
+    target_label = f"{'GOAL TO GO' if goal_to_go else 'LINE TO GAIN'} · {yards_to_go} YD"
+    if target >= top:
+        ax.hlines(target, -20, 244, color=PRIMARY_COLOR, linestyle="--", linewidth=1.3)
+        ax.text(-17, target + 4, target_label, color=PRIMARY_COLOR, fontsize=7, va="top")
+    else:
+        ax.text(-17, top + 3, f"↑ {target_label}", color=PRIMARY_COLOR, fontsize=7, va="top")
 
-    if first_down >= -20:
-
-        ax.axhline(
-            first_down,
-            color=PRIMARY_COLOR,
-            linestyle="--",
-            linewidth=1.3,
-            alpha=0.65
-        )
-
-        ax.text(
-            -17,
-            first_down - 3,
-            "FIRST DOWN",
-            color=PRIMARY_COLOR,
-            fontsize=7
-        )
+    if opponent_goal <= top:
+        ax.text(238, top + 3, f"↑ END ZONE · {yardline_100} YD",
+                color="white", fontsize=7, ha="right", va="top")
 
 
 def draw_arrow_path(
@@ -614,7 +589,9 @@ def draw_play(
     yards_to_go=10,
     show_rush=True,
     show_coverage=False,
-    show_blocking=True
+    show_blocking=True,
+    *,
+    yardline_100=60
 ):
 
     fig, ax = plt.subplots(
@@ -623,7 +600,7 @@ def draw_play(
 
     fig.patch.set_facecolor(FIELD_COLOR)
 
-    draw_field(ax, yards_to_go)
+    draw_field(ax, yards_to_go, yardline_100)
 
     offensive_players = concept[
         "offensive_players"
@@ -961,7 +938,8 @@ if __name__ == "__main__":
 
         fig = draw_play(
             concept,
-            yards_to_go=7
+            yards_to_go=7,
+            yardline_100=60
         )
 
         filename = (

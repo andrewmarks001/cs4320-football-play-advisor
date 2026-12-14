@@ -35,6 +35,7 @@ from src.play_designer import (
 )
 
 from src.play_diagrams import draw_play
+from src.game_situation import choose_play_strategy
 
 
 # --------------------------------------------------
@@ -747,9 +748,23 @@ with game_col3:
         value=60
     )
 
+quarter_col, minutes_col, seconds_col = st.columns(3)
+quarter = quarter_col.selectbox("Quarter", [1, 2, 3, 4])
+minutes = minutes_col.number_input("Minutes Left in Quarter", 0, 15, 15)
+seconds = seconds_col.number_input(
+    "Seconds", 0, 59, 0, disabled=minutes == 15
+)
+seconds_left = minutes * 60 + (seconds if minutes < 15 else 0)
+
+score_col1, score_col2 = st.columns(2)
+offense_score = score_col1.number_input("Offense Score", min_value=0, value=0)
+defense_score = score_col2.number_input("Defense Score", min_value=0, value=0)
+
+distance_label = "goal" if yards_to_go == yardline_100 else str(yards_to_go)
 st.write(
-    f"**Situation:** {format_down(down)} "
-    f"and {yards_to_go} at the "
+    f"**Situation:** Q{quarter}, {seconds_left // 60}:{seconds_left % 60:02d}"
+    f" · {offense_score}–{defense_score} (offense–defense)"
+    f" · {format_down(down)} and {distance_label} at the "
     f"{format_field_position(yardline_100)}"
 )
 
@@ -789,7 +804,13 @@ with settings_col2:
         disabled=offense == "empty"
     )
 
-rank_by = RANKING_OPTIONS[ranking]
+preferred_play, strategy_metric, strategy_reason = choose_play_strategy(
+    quarter, seconds_left, offense_score - defense_score, down, yards_to_go
+)
+rank_by = strategy_metric or RANKING_OPTIONS[ranking]
+effective_ranking = next(
+    label for label, metric in RANKING_OPTIONS.items() if metric == rank_by
+)
 
 if rank_by == "expected_epa":
 
@@ -859,7 +880,11 @@ if not play_type_results:
     st.stop()
 
 
-recommended_type = play_type_results[0]
+preferred_type = next(
+    (result for result in play_type_results if result["play"] == preferred_play),
+    None
+)
+recommended_type = preferred_type or play_type_results[0]
 
 recommended_concept = select_recommended_concept(
     concepts,
@@ -882,10 +907,19 @@ st.subheader(
 )
 
 st.write(
-    f"Ranking Method: **{ranking}**"
+    f"Ranking Method: **{effective_ranking}**"
 )
 
-if len(play_type_results) == 2:
+if strategy_reason:
+    st.info(strategy_reason)
+    if preferred_play and preferred_type is None:
+        st.caption("The selected formation supports passing plays only.")
+    st.caption("Clock and score guide the play call through strategy rules.")
+
+if preferred_type is not None and len(play_type_results) == 2:
+    st.caption("The comparison below shows the model estimates for both play types.")
+
+elif len(play_type_results) == 2:
 
     difference = (
         play_type_results[0][rank_by]
@@ -1110,7 +1144,7 @@ if concepts:
                 f"concept_{offense}_{defense}_"
                 f"{down}_{yards_to_go}_{yardline_100}_"
                 f"{box_count}_{blitzers}_{coverage}_"
-                f"{rank_by}_{include_play_action}"
+                f"{rank_by}_{include_play_action}_{recommended_name}"
             )
         )
 
@@ -1162,6 +1196,7 @@ if concepts:
             fig = draw_play(
                 selected_concept,
                 yards_to_go=yards_to_go,
+                yardline_100=yardline_100,
                 show_rush=show_rush,
                 show_coverage=show_coverage,
                 show_blocking=show_blocking

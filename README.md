@@ -13,6 +13,8 @@ The goal of this project is to explore how machine learning can assist with foot
 - Offensive and defensive formation recognition using a convolutional neural network (CNN).
 - Manual formation selection and image uploads.
 - Automatic run-versus-pass recommendations.
+- Quarter, time remaining, and score inform late-game and end-of-half play calls. Strategy rules can change the recommended play type and ranking metric while the app continues to show the model's estimated outcomes.
+- Play diagrams show numbered yard lines, the line to gain, and any end zone in view. On goal-to-go plays, the target marker is on the opponent's goal line.
 - Predictions for specific running plays and 12 receiver route types.
 - Defensive personnel, box count, anticipated blitz and coverage inputs.
 - Predictions for success probability, expected yards and expected points added (EPA).
